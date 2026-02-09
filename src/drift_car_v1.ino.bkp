@@ -1,0 +1,118 @@
+#include <ps5Controller.h>
+
+// PWM Pin Configuration
+const int STEERING_PIN = 12;   // Steering output
+const int REAR_MOTOR_PIN = 13;       // ESC 1 (no reverse) - maps 0-255 to 0-1023
+const int FRONT_MOTOR_PIN = 14;       // ESC 2 (with reverse) - maps 0-255 to 512-1023
+
+// PWM Channel Configuration (for ESP32)
+const int STEERING_CHANNEL = 0;
+const int REAR_MOTOR_CHANNEL = 1;
+const int FRONT_MOTOR_CHANNEL = 2;
+const int PWM_FREQUENCY = 50;  // 50 Hz for servo/ESC control
+const int PWM_RESOLUTION = 16; // 16-bit resolution (0-65535)
+
+// Mapping function: maps input range to output range
+int mapRange(int value, int inMin, int inMax, int outMin, int outMax) {
+  return (value - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
+
+
+void setup() {
+  Serial.begin(921600);
+  
+  // Configure PWM pins
+  ledcSetup(STEERING_CHANNEL, PWM_FREQUENCY, PWM_RESOLUTION);
+  ledcSetup(REAR_MOTOR_CHANNEL, PWM_FREQUENCY, PWM_RESOLUTION);
+  ledcSetup(FRONT_MOTOR_CHANNEL, PWM_FREQUENCY, PWM_RESOLUTION);
+  
+  ledcAttachPin(STEERING_PIN, STEERING_CHANNEL);
+  ledcAttachPin(REAR_MOTOR_PIN, REAR_MOTOR_CHANNEL);
+  ledcAttachPin(FRONT_MOTOR_PIN, FRONT_MOTOR_CHANNEL);
+  
+  // Initialize all outputs to neutral positions
+  ledcWrite(STEERING_CHANNEL, 5094);   // Center steering (16-bit)
+  ledcWrite(REAR_MOTOR_CHANNEL, 4800);         // Stop REAR MOTOR
+  ledcWrite(FRONT_MOTOR_CHANNEL, 4800);       // Neutral on ESC2 (with reverse)
+  
+  ps5.begin("d0:bc:c1:80:d0:6e"); // replace with MAC address of your controller
+  Serial.println("Ready.");
+}
+
+void loop() {
+  while (ps5.isConnected() == true) {
+
+    int steeringInput = ps5.LStickX();
+    int throttleInputR2 = ps5.R2Value();
+    int throttleInputL2 = ps5.L2Value();
+
+
+
+    int steeringOutput = mapRange(steeringInput, -128, 128, 5700, 4460); // 16 bit resolution
+
+
+    int rearMotorOutput = mapRange(throttleInputR2, 0, 255, 4900, 6554); // 16 bit resolution
+    
+
+
+    int frontMotorOutput = mapRange(throttleInputR2, 0, 255, 4700, 3277);
+    
+    // Write to PWM outputs
+    ledcWrite(STEERING_CHANNEL, steeringOutput);
+    ledcWrite(REAR_MOTOR_CHANNEL, rearMotorOutput);
+    ledcWrite(FRONT_MOTOR_CHANNEL, frontMotorOutput);
+    // Check if Cross button is pressed - Reverse
+    if(ps5.isConnected() == true && ps5.Cross()) {
+      // Send brake signal first, then reverse
+      ledcWrite(REAR_MOTOR_CHANNEL, 5094);
+      for (int i = 5094; i >= 3277; i--) {
+        ledcWrite(REAR_MOTOR_CHANNEL, i);
+        // delay(1);
+      }
+      for (int i = 3277; i <= 5094; i++) {
+        ledcWrite(REAR_MOTOR_CHANNEL, i);
+        // delay(1);
+      }
+      while (ps5.Cross() && ps5.isConnected() == true) {
+
+
+      int steeringInput = ps5.LStickX();
+      int steeringOutput = mapRange(steeringInput, -128, 128, 5700, 4460); // 16 bit resolution
+      ledcWrite(STEERING_CHANNEL, steeringOutput);
+
+
+      int throttleInputL2 = ps5.L2Value();
+      
+      int frontMotorOutput = mapRange(throttleInputL2, 0, 255, 4700, 6654);
+      int rearMotorOutput = mapRange(throttleInputL2, 0, 255, 4850, 3277); // 16 bit resolution
+
+      ledcWrite(REAR_MOTOR_CHANNEL, rearMotorOutput);
+      ledcWrite(FRONT_MOTOR_CHANNEL, frontMotorOutput);
+
+      Serial.printf("Steering Input: %d | Steering Output: %d | ThrottleR2: %d | REAR MOTOR: %d |  ThrottleL2: %d |FRONT MOTOR: %d\n", 
+                    steeringInput, steeringOutput, throttleInputR2, rearMotorOutput, throttleInputL2, frontMotorOutput);
+      }
+    }
+    // Check for disconnect: L1 + all four arrow buttons
+    if (ps5.L1() && ps5.Up() ) {
+      Serial.println("Disconnect command received (L1 + all arrow buttons)");
+        
+      // Set safe positions
+      ledcWrite(STEERING_CHANNEL, 79);
+      ledcWrite(REAR_MOTOR_CHANNEL, 50);
+      ledcWrite(FRONT_MOTOR_CHANNEL, 80);
+      delay(100);  // Allow time for ESCs to register stop commands
+      delay(500);  // Give it time to disconnect
+      ESP.restart();  // Restart the ESP32
+    }
+    
+      Serial.printf("Steering Input: %d | Steering Output: %d | ThrottleR2: %d | REAR MOTOR: %d |  ThrottleL2: %d |FRONT MOTOR: %d\n", 
+                    steeringInput, steeringOutput, throttleInputR2, rearMotorOutput, throttleInputL2, frontMotorOutput);
+    
+    delay(50);  // 20 Hz control loop
+  }
+    // Initialize all outputs to neutral positions
+  ledcWrite(STEERING_CHANNEL, 5094);   // Center steering (16-bit)
+  ledcWrite(REAR_MOTOR_CHANNEL, 4800);         // Stop REAR MOTOR
+  ledcWrite(FRONT_MOTOR_CHANNEL, 4800);       // Neutral on ESC2 (with reverse)
+}
